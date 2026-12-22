@@ -8587,6 +8587,38 @@ public node M52B28 {
             rev_limit: 8000 * units.rpm
         ))
 }
+
+// 1996 328i sedan (E36): 3,120 lb, 205/60 R15, 5-speed manual
+private node bmw_328i {
+    alias output __out:
+        vehicle(
+            mass: 3120 * units.lb,
+            drag_coefficient: 0.32,
+            cross_sectional_area: 2.01 * units.m * units.m,
+            diff_ratio: 2.93,
+            tire_radius: 313.5 * units.mm,
+            rolling_resistance: 208 * units.N
+        );
+}
+
+// ZF S5D 310Z/320Z
+private node bmw_328i_transmission {
+    alias output __out:
+        transmission(
+            max_clutch_torque: 300 * units.lb_ft
+        )
+        .add_gear(4.20)
+        .add_gear(2.49)
+        .add_gear(1.66)
+        .add_gear(1.24)
+        .add_gear(1.00);
+}
+
+public node main {
+    set_engine(M52B28())
+    set_vehicle(bmw_328i())
+    set_transmission(bmw_328i_transmission())
+}
 `,"./library/engines/chevrolet/chev_truck_454.mr":`import "engine_sim.mr"
 
 units units()
