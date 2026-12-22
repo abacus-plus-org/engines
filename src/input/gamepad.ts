@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { directOnly, rumbleDirect } from "./dualshock";
 
 /** Standard button order; browsers use it for controllers they recognise. */
 export const Btn = {
@@ -244,6 +245,8 @@ const activePad = () =>
 
 /** Sets the controller's two motors (0–1) for a moment, where supported. */
 export function vibrate({ low, high }: { low: number; high: number }, ms: number) {
+  if (rumbleDirect({ low, high }, ms)) return;
+  if (directOnly(useGamepadInfo.getState().pad?.key)) return;
   void activePad()
     ?.vibrationActuator?.playEffect("dual-rumble", {
       duration: ms,
@@ -264,9 +267,14 @@ export const isTestingVibration = () => performance.now() < testingUntil;
 
 /** One long buzz at the given level (0–1). Resolves to whether the browser says it played. */
 export async function testVibration(level: number): Promise<boolean> {
+  testingUntil = performance.now() + TEST_MS + 100;
+  if (rumbleDirect({ low: level, high: level }, TEST_MS)) {
+    await new Promise((done) => setTimeout(done, TEST_MS));
+    return true;
+  }
+  if (directOnly(useGamepadInfo.getState().pad?.key)) return false;
   const actuator = activePad()?.vibrationActuator;
   if (!actuator) return false;
-  testingUntil = performance.now() + TEST_MS + 100;
   try {
     const result = await actuator.playEffect("dual-rumble", {
       duration: TEST_MS,

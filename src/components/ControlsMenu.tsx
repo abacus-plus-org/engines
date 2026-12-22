@@ -10,11 +10,13 @@ import {
   type Binding,
   bindingLabel,
   capture,
+  DEFAULT_VIBRATION,
   isOn,
   settingsFor,
   stickOf,
   usePadSettings,
 } from "../input/actions";
+import { connectDirect, directSupported, needsDirect, useDirect } from "../input/dualshock";
 import {
   Btn,
   buttonLabel,
@@ -284,6 +286,42 @@ function Mapping({ pad, input }: { pad: PadInfo; input: PadInput }) {
   );
 }
 
+/** PS4 controllers on Linux: the browser's own Bluetooth vibration cuts out the buttons. */
+function DirectVibration({ onConnected }: { onConnected: () => void }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="pad-direct">
+      <p className="hint">
+        <b>On Bluetooth?</b> This browser's vibration makes PS4 controllers stop responding on
+        Linux. Connect directly instead, or use a USB cable.
+      </p>
+      {directSupported() ? (
+        <button
+          type="button"
+          className="pill primary block"
+          onClick={async () => {
+            const connected = await connectDirect();
+            setFailed(!connected);
+            if (connected) onConnected();
+          }}
+        >
+          Connect vibration directly
+        </button>
+      ) : (
+        <p className="hint">
+          Direct connection needs WebHID, which this browser has turned off. In Brave, open{" "}
+          <b>brave://flags</b>, search for <b>WebHID</b>, enable it and relaunch.
+        </p>
+      )}
+      {failed && (
+        <p className="hint error" role="status">
+          Not connected. Choose the wireless controller in the pop-up, then press Connect.
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Engine vibration strength, with a test that shows where a silent controller goes wrong. */
 function Vibration({
   pad,
@@ -296,11 +334,15 @@ function Vibration({
 }) {
   const [result, setResult] = useState<"playing" | "played" | "failed" | null>(null);
 
-  if (!pad.canVibrate) {
+  const direct = useDirect((s) => s.connected);
+  const risky = needsDirect(pad.key) && !direct;
+
+  if (!pad.canVibrate && !direct && !risky) {
     return <p className="hint">This browser can't make this controller vibrate.</p>;
   }
   return (
     <div>
+      {risky && <DirectVibration onConnected={() => onChange(strength || DEFAULT_VIBRATION)} />}
       <Slider
         label="Engine vibration"
         value={strength * 100}

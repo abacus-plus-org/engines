@@ -9,6 +9,7 @@ import {
   stickOf,
   usePadSettings,
 } from "../input/actions";
+import { useDirect, watchDirect } from "../input/dualshock";
 import {
   Btn,
   isDown,
@@ -178,7 +179,8 @@ export function useGamepad({ onNextView }: { onNextView: () => void }) {
       const input = pollGamepad();
       const { pad, testing } = useGamepadInfo.getState();
       const settings = pad && settingsFor(usePadSettings.getState().saved, pad.key);
-      if (pad?.canVibrate && settings) rumble(settings.vibration);
+      if (settings && (pad.canVibrate || useDirect.getState().connected))
+        rumble(settings.vibration);
       if (input && settings && !testing) {
         if (!driving) {
           // Buttons already down when driving (re)starts shouldn't trigger anything.
@@ -194,10 +196,12 @@ export function useGamepad({ onNextView }: { onNextView: () => void }) {
       frame = requestAnimationFrame(loop);
     };
     frame = requestAnimationFrame(loop);
+    const unwatchDirect = watchDirect();
     return () => {
       cancelAnimationFrame(frame);
       release();
       stopVibration();
+      unwatchDirect();
     };
   }, []);
 }

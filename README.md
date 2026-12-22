@@ -71,6 +71,11 @@ These are the defaults. The Controls menu in the top bar tests the controller an
 settings are kept per controller model in the browser.
 Controllers with motors vibrate with the engine, following each cylinder as it fires.
 
+PS4 controllers over Bluetooth on Linux need two extra steps, because the browser's own vibration
+makes them stop sending buttons: your user needs write access to the controller's `/dev/hidraw*`
+device, and vibration has to be connected directly from the Controls menu (this uses WebHID, which
+Brave keeps behind a flag).
+
 ## Deploy
 
 Every merge to `main` is built and published to GitHub Pages by `.github/workflows/deploy.yml`.

@@ -2960,6 +2960,11 @@ body,
   margin: 0;
 }
 
+.pad-direct {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+}
 .pad-test {
   margin-top: 10px;
 }

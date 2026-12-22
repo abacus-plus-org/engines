@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { needsDirect } from "./dualshock";
 import { Btn, buttonLabel, type PadInfo, type PadInput } from "./gamepad";
 
 // ---------------------------------------------------------------------------
@@ -86,12 +87,14 @@ export type PadSettings = {
   vibration: number;
 };
 
+export const DEFAULT_VIBRATION = 0.7;
+
 const DEFAULTS: PadSettings = {
   bindings: DEFAULT_BINDINGS,
   deadZone: 0.1,
   throttleCurve: 1,
   invertView: false,
-  vibration: 0.7,
+  vibration: DEFAULT_VIBRATION,
 };
 
 const STORAGE_KEY = "engine-sim-web:controllers";
@@ -136,8 +139,10 @@ export const usePadSettings = create<SettingsState>((set, get) => {
 /** Saved settings with any gaps filled from the defaults. */
 export function settingsFor(saved: Saved, key: string): PadSettings {
   const own = saved[key];
-  if (!own) return DEFAULTS;
-  return { ...DEFAULTS, ...own, bindings: { ...DEFAULT_BINDINGS, ...own.bindings } };
+  // Off until chosen where the browser's own vibration can cut out the buttons.
+  const defaults = needsDirect(key) ? { ...DEFAULTS, vibration: 0 } : DEFAULTS;
+  if (!own) return defaults;
+  return { ...defaults, ...own, bindings: { ...DEFAULT_BINDINGS, ...own.bindings } };
 }
 
 const sameBinding = (a: Binding | null, b: Binding | null) => {
