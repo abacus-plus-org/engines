@@ -29,16 +29,15 @@ export const ROTATE_EVENT = "gamepad-rotate";
 export type RotateDetail = { x: number; y: number };
 
 const SLOW_MOTION = 0.1;
-/**
- * Over Bluetooth, vibration commands share the air with button presses, and too many make
- * the controls lag. So: a few a second at most, and none while the level holds steady.
- */
-const RUMBLE_EVERY_MS = 160;
+/** The direct link takes about 30 updates a second, so separate beats and quick revs come through. */
+const RUMBLE_EVERY_DIRECT_MS = 33;
+/** Browser effects sent closer together than this can cancel out before the motors move. */
+const RUMBLE_EVERY_MS = 50;
 /** Each command lasts until well after the next refresh, so steady vibration never gaps. */
-const RUMBLE_MS = 1200;
-const RUMBLE_REFRESH_MS = 800;
-/** Smaller changes than this are hard to feel, so they aren't sent. */
-const RUMBLE_CHANGE = 0.08;
+const RUMBLE_MS = 400;
+const RUMBLE_REFRESH_MS = 200;
+/** Smaller changes than this can't be felt, so they aren't sent. */
+const RUMBLE_CHANGE = 0.03;
 
 /** Actions pressed right now. */
 function activeActions({ bindings }: PadSettings, input: PadInput): Set<ActionId> {
@@ -157,7 +156,9 @@ export function useGamepad({ onNextView }: { onNextView: () => void }) {
         total.high += r.high;
       }
       frames++;
-      if (now - lastRumble < RUMBLE_EVERY_MS || isTestingVibration()) return;
+      const every = useDirect.getState().connected ? RUMBLE_EVERY_DIRECT_MS : RUMBLE_EVERY_MS;
+      // Half a frame early is close enough; waiting for the next would halve the rate.
+      if (now - lastRumble < every - 8 || isTestingVibration()) return;
       const next = {
         low: motorLevel((total.low / frames) * strength),
         high: motorLevel((total.high / frames) * strength),
