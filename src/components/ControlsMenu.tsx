@@ -26,6 +26,7 @@ import {
   testVibration,
   useGamepadInfo,
 } from "../input/gamepad";
+import { motorLevel } from "../input/rumble";
 import { Icon, Segmented, Slider, SwitchRow, usePopover } from "./ui";
 
 type Tab = "controller" | "keyboard";
@@ -313,14 +314,14 @@ function Vibration({
       <button
         type="button"
         className="pill block pad-test"
-        disabled={result === "playing"}
+        disabled={result === "playing" || strength === 0}
         onClick={async () => {
           setResult("playing");
-          setResult((await testVibration()) ? "played" : "failed");
+          setResult((await testVibration(motorLevel(strength))) ? "played" : "failed");
         }}
       >
         <Icon name="activity" size={16} />
-        {result === "playing" ? "Vibrating…" : "Test vibration"}
+        {result === "playing" ? "Vibrating…" : `Test vibration at ${Math.round(strength * 100)}%`}
       </button>
       {result === "played" && (
         <p className="hint" role="status">
