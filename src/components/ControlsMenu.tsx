@@ -286,16 +286,18 @@ function Mapping({ pad, input }: { pad: PadInfo; input: PadInput }) {
   );
 }
 
-/** PS4 controllers on Linux: the browser's own Bluetooth vibration cuts out the buttons. */
+/** PS4 controllers on Linux: after Bluetooth vibration, the browser may stop seeing buttons. */
 function DirectVibration({ onConnected }: { onConnected: () => void }) {
   const [failed, setFailed] = useState(false);
   return (
     <div className="pad-direct">
       <p className="hint">
-        <b>On Bluetooth?</b> This browser's vibration makes PS4 controllers stop responding on
-        Linux. Connect directly instead, or use a USB cable.
+        <b>On Bluetooth?</b> Vibration can make PS4 controllers stop responding on Linux.{" "}
+        {directSupported()
+          ? "Connect directly first to keep the buttons working, or use a USB cable."
+          : "This browser can't connect to the controller directly, so use a USB cable for vibration."}
       </p>
-      {directSupported() ? (
+      {directSupported() && (
         <button
           type="button"
           className="pill primary block"
@@ -307,11 +309,6 @@ function DirectVibration({ onConnected }: { onConnected: () => void }) {
         >
           Connect vibration directly
         </button>
-      ) : (
-        <p className="hint">
-          Direct connection needs WebHID, which this browser has turned off. In Brave, open{" "}
-          <b>brave://flags</b>, search for <b>WebHID</b>, enable it and relaunch.
-        </p>
       )}
       {failed && (
         <p className="hint error" role="status">
@@ -343,6 +340,11 @@ function Vibration({
   return (
     <div>
       {risky && <DirectVibration onConnected={() => onChange(strength || DEFAULT_VIBRATION)} />}
+      {direct && needsDirect(pad.key) && (
+        <p className="hint pad-linked">
+          <b>Connected directly.</b> Buttons keep working while it vibrates.
+        </p>
+      )}
       <Slider
         label="Engine vibration"
         value={strength * 100}

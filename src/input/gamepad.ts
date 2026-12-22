@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { directOnly, rumbleDirect } from "./dualshock";
+import { directKey, directOnly, directReading, needsDirect, rumbleDirect } from "./dualshock";
 
 /** Standard button order; browsers use it for controllers they recognise. */
 export const Btn = {
@@ -189,6 +189,8 @@ const REST_FRAMES = 60;
 
 let activeIndex = -1;
 let activeId = "";
+/** Reading a PS4 controller over its direct link rather than through the browser. */
+let direct = false;
 let latest: PadInput | null = null;
 /** Unrecognised pads may report triggers as axes that rest at -1. */
 const restFrames = new Map<number, number>();
@@ -198,8 +200,13 @@ export const latestInput = () => latest;
 
 export const isDown = (input: PadInput, button: number) => (input.buttons[button] ?? 0) > PRESSED;
 
-function pickPad(): Gamepad | null {
-  const pads = (navigator.getGamepads?.() ?? []).filter((p): p is Gamepad => !!p?.connected);
+const anyPressed = (input: PadInput) => input.buttons.some((b) => b > PRESSED);
+
+function pickPad(linked: PadInput | null): Gamepad | null {
+  const pads = (navigator.getGamepads?.() ?? []).filter(
+    // The browser's copy of a directly linked controller may be stuck, so ignore it.
+    (p): p is Gamepad => !!p?.connected && !(linked && needsDirect(describe(p).key)),
+  );
   const current = pads.find((p) => p.index === activeIndex);
   // The controller used last wins, so idle devices never block a real one.
   const pressed = pads.find((p) => p !== current && p.buttons.some((b) => b.pressed));
@@ -209,15 +216,40 @@ function pickPad(): Gamepad | null {
 
 /** Reads the controller in use. Call once per frame. */
 export function pollGamepad(): PadInput | null {
-  const pad = pickPad();
+  const linked = directReading();
+  const pad = pickPad(linked);
+  if (linked) {
+    const otherPressed = !!pad?.buttons.some((b) => b.pressed);
+    const useLinked = !pad || anyPressed(linked) || (direct && !otherPressed);
+    if (useLinked || (activeIndex === -1 && !otherPressed)) {
+      const key = directKey();
+      if (!direct || useGamepadInfo.getState().pad?.key !== key) {
+        useGamepadInfo.setState({
+          pad: {
+            key,
+            name: KNOWN_NAMES[key],
+            family: "playstation",
+            recognised: true,
+            canVibrate: true,
+          },
+        });
+      }
+      direct = true;
+      activeIndex = -1;
+      latest = linked;
+      return latest;
+    }
+  }
   if (!pad) {
-    if (activeIndex !== -1) useGamepadInfo.setState({ pad: null });
+    if (activeIndex !== -1 || direct) useGamepadInfo.setState({ pad: null });
+    direct = false;
     activeIndex = -1;
     latest = null;
     restFrames.clear();
     return null;
   }
   if (pad.index !== activeIndex || pad.id !== activeId || !useGamepadInfo.getState().pad) {
+    direct = false;
     activeIndex = pad.index;
     activeId = pad.id;
     restFrames.clear();
@@ -243,9 +275,15 @@ export function pollGamepad(): PadInput | null {
 const activePad = () =>
   (navigator.getGamepads?.() ?? []).find((p) => p?.index === activeIndex) ?? null;
 
+/** Vibrates over the direct link, if that is the controller in use. */
+function rumbleLinked(rumble: { low: number; high: number }, ms: number): boolean {
+  const key = useGamepadInfo.getState().pad?.key;
+  return key !== undefined && needsDirect(key) && rumbleDirect(rumble, ms);
+}
+
 /** Sets the controller's two motors (0–1) for a moment, where supported. */
 export function vibrate({ low, high }: { low: number; high: number }, ms: number) {
-  if (rumbleDirect({ low, high }, ms)) return;
+  if (rumbleLinked({ low, high }, ms)) return;
   if (directOnly(useGamepadInfo.getState().pad?.key)) return;
   void activePad()
     ?.vibrationActuator?.playEffect("dual-rumble", {
@@ -268,7 +306,7 @@ export const isTestingVibration = () => performance.now() < testingUntil;
 /** One long buzz at the given level (0–1). Resolves to whether the browser says it played. */
 export async function testVibration(level: number): Promise<boolean> {
   testingUntil = performance.now() + TEST_MS + 100;
-  if (rumbleDirect({ low: level, high: level }, TEST_MS)) {
+  if (rumbleLinked({ low: level, high: level }, TEST_MS)) {
     await new Promise((done) => setTimeout(done, TEST_MS));
     return true;
   }
