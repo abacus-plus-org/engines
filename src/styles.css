@@ -2965,6 +2965,9 @@ body,
   gap: 10px;
   margin-bottom: 14px;
 }
+.pad-linked {
+  margin-bottom: 14px;
+}
 .pad-test {
   margin-top: 10px;
 }

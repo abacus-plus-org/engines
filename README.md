@@ -71,10 +71,11 @@ These are the defaults. The Controls menu in the top bar tests the controller an
 settings are kept per controller model in the browser.
 Controllers with motors vibrate with the engine, following each cylinder as it fires.
 
-PS4 controllers over Bluetooth on Linux need two extra steps, because the browser's own vibration
-makes them stop sending buttons: your user needs write access to the controller's `/dev/hidraw*`
-device, and vibration has to be connected directly from the Controls menu (this uses WebHID, which
-Brave keeps behind a flag).
+PS4 controllers over Bluetooth on Linux need two extra steps. The first vibration switches the
+controller to messages that Linux can only read with its PlayStation driver, which some systems
+(such as NVIDIA Jetson) leave out, and the buttons then stop. So your user needs access to the
+controller's `/dev/hidraw*` device, and the controller has to be connected directly from the
+Controls menu (this uses WebHID). The app then reads the buttons from the controller itself.
 
 ## Deploy
 
