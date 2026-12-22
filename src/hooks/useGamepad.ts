@@ -12,6 +12,7 @@ import {
 import {
   Btn,
   isDown,
+  isTestingVibration,
   type PadInput,
   pollGamepad,
   stopVibration,
@@ -27,11 +28,18 @@ export const ROTATE_EVENT = "gamepad-rotate";
 export type RotateDetail = { x: number; y: number };
 
 const SLOW_MOTION = 0.1;
-/** Motors are refreshed this often; each command outlasts the gap so it never stutters. */
-const RUMBLE_EVERY_MS = 33;
-const RUMBLE_MS = 120;
-/** Too faint to feel; the motors rest instead. */
-const RUMBLE_MIN = 0.02;
+/** Commands sent too close together can cancel out before the motors move. */
+const RUMBLE_EVERY_MS = 50;
+/** Each command outlasts the next few updates, so a late one never leaves a gap. */
+const RUMBLE_MS = 200;
+/** Smaller changes than this can't be felt, so they aren't sent. */
+const RUMBLE_CHANGE = 0.05;
+/** Below this the motors rest, which keeps separate beats separate. */
+const RUMBLE_MIN = 0.03;
+/** Controller motors don't start turning below roughly this level. */
+const MOTOR_START = 0.2;
+
+const motorLevel = (v: number) => (v < RUMBLE_MIN ? 0 : MOTOR_START + (1 - MOTOR_START) * v);
 
 /** Actions pressed right now. */
 function activeActions({ bindings }: PadSettings, input: PadInput): Set<ActionId> {
@@ -59,7 +67,7 @@ export function useGamepad({ onNextView }: { onNextView: () => void }) {
     let driving = false;
     let lastFrame = 0;
     let lastRumble = 0;
-    let rumbling = false;
+    let sent: Rumble = { low: 0, high: 0 };
     let peak: Rumble = { low: 0, high: 0 };
     const engine = new EngineRumble();
 
@@ -147,18 +155,19 @@ export function useGamepad({ onNextView }: { onNextView: () => void }) {
         const r = engine.step(state, spec, controls.simulationSpeed, dt);
         peak = { low: Math.max(peak.low, r.low), high: Math.max(peak.high, r.high) };
       }
-      if (now - lastRumble < RUMBLE_EVERY_MS) return;
-      lastRumble = now;
-      const low = peak.low * strength;
-      const high = peak.high * strength;
+      if (now - lastRumble < RUMBLE_EVERY_MS || isTestingVibration()) return;
+      const next = { low: motorLevel(peak.low * strength), high: motorLevel(peak.high * strength) };
       peak = { low: 0, high: 0 };
-      if (Math.max(low, high) > RUMBLE_MIN) {
-        vibrate({ low, high }, RUMBLE_MS);
-        rumbling = true;
-      } else if (rumbling) {
-        stopVibration();
-        rumbling = false;
+      if (next.low === 0 && next.high === 0) {
+        if (sent.low || sent.high) stopVibration();
+        sent = next;
+        return;
       }
+      const change = Math.max(Math.abs(next.low - sent.low), Math.abs(next.high - sent.high));
+      if (change < RUMBLE_CHANGE && now - lastRumble < RUMBLE_MS / 2) return;
+      lastRumble = now;
+      sent = next;
+      vibrate(next, RUMBLE_MS);
     };
 
     const loop = () => {

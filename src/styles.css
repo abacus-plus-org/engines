@@ -2960,6 +2960,9 @@ body,
   margin: 0;
 }
 
+.pad-test {
+  margin-top: 10px;
+}
 .pad-feel .hint {
   margin: 6px 0 0;
 }

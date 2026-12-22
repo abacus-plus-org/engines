@@ -258,3 +258,26 @@ export function stopVibration() {
     ?.vibrationActuator?.reset()
     .catch(() => {});
 }
+
+const TEST_MS = 1000;
+let testingUntil = 0;
+
+/** True while the test buzz plays, so the engine doesn't cut it short. */
+export const isTestingVibration = () => performance.now() < testingUntil;
+
+/** One long, full-strength buzz. Resolves to whether the browser says it played. */
+export async function testVibration(): Promise<boolean> {
+  const actuator = activePad()?.vibrationActuator;
+  if (!actuator) return false;
+  testingUntil = performance.now() + TEST_MS + 100;
+  try {
+    const result = await actuator.playEffect("dual-rumble", {
+      duration: TEST_MS,
+      strongMagnitude: 1,
+      weakMagnitude: 1,
+    });
+    return result === "complete";
+  } catch {
+    return false;
+  }
+}

@@ -23,6 +23,7 @@ import {
   latestInput,
   type PadInfo,
   type PadInput,
+  testVibration,
   useGamepadInfo,
 } from "../input/gamepad";
 import { Icon, Segmented, Slider, SwitchRow, usePopover } from "./ui";
@@ -259,20 +260,11 @@ function Mapping({ pad, input }: { pad: PadInfo; input: PadInput }) {
           checked={settings.invertView}
           onChange={(invertView) => update(pad.key, { invertView })}
         />
-        {pad.canVibrate && (
-          <div>
-            <Slider
-              label="Engine vibration"
-              value={settings.vibration * 100}
-              min={0}
-              max={100}
-              step={5}
-              unit="%"
-              onChange={(v) => update(pad.key, { vibration: v / 100 })}
-            />
-            <p className="hint">Follows the engine as it runs. Set to 0 to turn it off.</p>
-          </div>
-        )}
+        <Vibration
+          pad={pad}
+          strength={settings.vibration}
+          onChange={(vibration) => update(pad.key, { vibration })}
+        />
         <button
           type="button"
           className="pill block"
@@ -288,6 +280,60 @@ function Mapping({ pad, input }: { pad: PadInfo; input: PadInput }) {
         </button>
       </div>
     </>
+  );
+}
+
+/** Engine vibration strength, with a test that shows where a silent controller goes wrong. */
+function Vibration({
+  pad,
+  strength,
+  onChange,
+}: {
+  pad: PadInfo;
+  strength: number;
+  onChange: (strength: number) => void;
+}) {
+  const [result, setResult] = useState<"playing" | "played" | "failed" | null>(null);
+
+  if (!pad.canVibrate) {
+    return <p className="hint">This browser can't make this controller vibrate.</p>;
+  }
+  return (
+    <div>
+      <Slider
+        label="Engine vibration"
+        value={strength * 100}
+        min={0}
+        max={100}
+        step={5}
+        unit="%"
+        onChange={(v) => onChange(v / 100)}
+      />
+      <p className="hint">Follows the engine as it runs. Set to 0 to turn it off.</p>
+      <button
+        type="button"
+        className="pill block pad-test"
+        disabled={result === "playing"}
+        onClick={async () => {
+          setResult("playing");
+          setResult((await testVibration()) ? "played" : "failed");
+        }}
+      >
+        <Icon name="activity" size={16} />
+        {result === "playing" ? "Vibrating…" : "Test vibration"}
+      </button>
+      {result === "played" && (
+        <p className="hint" role="status">
+          Sent to the controller. If you felt nothing, try a USB cable and close other apps that use
+          the controller, such as Steam.
+        </p>
+      )}
+      {result === "failed" && (
+        <p className="hint error" role="status">
+          The browser couldn't make the controller vibrate. Try a USB cable or another browser.
+        </p>
+      )}
+    </div>
   );
 }
 
