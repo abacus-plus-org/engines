@@ -233,13 +233,29 @@ export function rumbleReport({ low, high }: Rumble, overBluetooth: boolean) {
 }
 
 let stopTimer = 0;
+let sending = false;
+let waiting: Rumble | null = null;
+
+/** One message at a time: while one is on its way, only the newest level waits behind it. */
+async function send(rumble: Rumble) {
+  waiting = rumble;
+  if (sending) return;
+  sending = true;
+  while (device && waiting) {
+    const next: Rumble = waiting;
+    waiting = null;
+    const id = bluetooth ? BLUETOOTH_REPORT : USB_REPORT;
+    await device.sendReport(id, rumbleReport(next, bluetooth)).catch(() => {});
+  }
+  waiting = null;
+  sending = false;
+}
 
 /** Runs the motors for a moment. Returns false if no controller is connected directly. */
 export function rumbleDirect(rumble: Rumble, ms: number): boolean {
   if (!device) return false;
   clearTimeout(stopTimer);
-  const id = bluetooth ? BLUETOOTH_REPORT : USB_REPORT;
-  void device.sendReport(id, rumbleReport(rumble, bluetooth)).catch(() => {});
+  void send(rumble);
   if (rumble.low || rumble.high) {
     stopTimer = window.setTimeout(() => rumbleDirect({ low: 0, high: 0 }, 0), ms);
   }
