@@ -19,7 +19,7 @@ import {
   useGamepadInfo,
   vibrate,
 } from "../input/gamepad";
-import { EngineRumble, type Rumble } from "../input/rumble";
+import { EngineRumble, motorLevel, type Rumble } from "../input/rumble";
 import { catalog } from "../mr/catalog";
 import { useApp } from "../store";
 
@@ -28,18 +28,16 @@ export const ROTATE_EVENT = "gamepad-rotate";
 export type RotateDetail = { x: number; y: number };
 
 const SLOW_MOTION = 0.1;
-/** Commands sent too close together can cancel out before the motors move. */
-const RUMBLE_EVERY_MS = 50;
-/** Each command outlasts the next few updates, so a late one never leaves a gap. */
-const RUMBLE_MS = 200;
-/** Smaller changes than this can't be felt, so they aren't sent. */
-const RUMBLE_CHANGE = 0.05;
-/** Below this the motors rest, which keeps separate beats separate. */
-const RUMBLE_MIN = 0.03;
-/** Controller motors don't start turning below roughly this level. */
-const MOTOR_START = 0.2;
-
-const motorLevel = (v: number) => (v < RUMBLE_MIN ? 0 : MOTOR_START + (1 - MOTOR_START) * v);
+/**
+ * Over Bluetooth, vibration commands share the air with button presses, and too many make
+ * the controls lag. So: a few a second at most, and none while the level holds steady.
+ */
+const RUMBLE_EVERY_MS = 160;
+/** Each command lasts until well after the next refresh, so steady vibration never gaps. */
+const RUMBLE_MS = 1200;
+const RUMBLE_REFRESH_MS = 800;
+/** Smaller changes than this are hard to feel, so they aren't sent. */
+const RUMBLE_CHANGE = 0.08;
 
 /** Actions pressed right now. */
 function activeActions({ bindings }: PadSettings, input: PadInput): Set<ActionId> {
@@ -68,7 +66,8 @@ export function useGamepad({ onNextView }: { onNextView: () => void }) {
     let lastFrame = 0;
     let lastRumble = 0;
     let sent: Rumble = { low: 0, high: 0 };
-    let peak: Rumble = { low: 0, high: 0 };
+    let total: Rumble = { low: 0, high: 0 };
+    let frames = 0;
     const engine = new EngineRumble();
 
     const shift = (by: number) => {
@@ -153,21 +152,26 @@ export function useGamepad({ onNextView }: { onNextView: () => void }) {
       const state = status === "running" ? client?.latest : null;
       if (state && strength > 0) {
         const r = engine.step(state, spec, controls.simulationSpeed, dt);
-        peak = { low: Math.max(peak.low, r.low), high: Math.max(peak.high, r.high) };
+        total.low += r.low;
+        total.high += r.high;
       }
+      frames++;
       if (now - lastRumble < RUMBLE_EVERY_MS || isTestingVibration()) return;
-      const next = { low: motorLevel(peak.low * strength), high: motorLevel(peak.high * strength) };
-      peak = { low: 0, high: 0 };
-      if (next.low === 0 && next.high === 0) {
-        if (sent.low || sent.high) stopVibration();
-        sent = next;
-        return;
-      }
+      const next = {
+        low: motorLevel((total.low / frames) * strength),
+        high: motorLevel((total.high / frames) * strength),
+      };
+      total = { low: 0, high: 0 };
+      frames = 0;
+      const resting = next.low === 0 && next.high === 0;
+      const wasResting = sent.low === 0 && sent.high === 0;
       const change = Math.max(Math.abs(next.low - sent.low), Math.abs(next.high - sent.high));
-      if (change < RUMBLE_CHANGE && now - lastRumble < RUMBLE_MS / 2) return;
+      const stale = !resting && now - lastRumble > RUMBLE_REFRESH_MS;
+      if (resting ? wasResting : change < RUMBLE_CHANGE && !stale) return;
       lastRumble = now;
       sent = next;
-      vibrate(next, RUMBLE_MS);
+      if (resting) stopVibration();
+      else vibrate(next, RUMBLE_MS);
     };
 
     const loop = () => {

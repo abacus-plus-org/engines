@@ -4,6 +4,14 @@ import type { EngineSpec } from "../sim/spec";
 /** Motor strengths, 0–1: `low` is the heavy motor, `high` the light one. */
 export type Rumble = { low: number; high: number };
 
+/** Below this the motors rest. */
+const RUMBLE_MIN = 0.01;
+/** Controller motors don't start turning below roughly this level. */
+const MOTOR_START = 0.2;
+
+/** Turns a wanted strength into one the motors can actually play. */
+export const motorLevel = (v: number) => (v < RUMBLE_MIN ? 0 : MOTOR_START + (1 - MOTOR_START) * v);
+
 const ATM = 101325;
 /** How long one firing pulse lingers, in seconds. About what a controller motor can follow. */
 const PULSE_S = 0.045;
