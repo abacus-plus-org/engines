@@ -29,8 +29,8 @@ export const ROTATE_EVENT = "gamepad-rotate";
 export type RotateDetail = { x: number; y: number };
 
 const SLOW_MOTION = 0.1;
-/** The direct link takes about 30 updates a second, so separate beats and quick revs come through. */
-const RUMBLE_EVERY_DIRECT_MS = 33;
+/** The direct link takes an update every frame, so separate beats come through on time. */
+const RUMBLE_EVERY_DIRECT_MS = 16;
 /** Browser effects sent closer together than this can cancel out before the motors move. */
 const RUMBLE_EVERY_MS = 50;
 /** Each command lasts until well after the next refresh, so steady vibration never gaps. */

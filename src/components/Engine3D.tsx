@@ -14,6 +14,14 @@ import { useApp } from "../store";
  * how a real engine is laid out and keeps inline engines readable.
  */
 
+/** Fast screens (120 Hz and up) would double the work for no visible gain. */
+const MIN_FRAME_MS = 1000 / 75;
+/** Slower than this and the picture is drawn with fewer pixels until it keeps up. */
+const SLOW_FRAME_MS = 1000 / 50;
+const MIN_PIXEL_RATIO = 0.6;
+/** With nothing moving, a few frames a second are enough. */
+const STILL_FRAME_MS = 250;
+
 export type ViewPreset = "iso" | "front" | "side" | "top";
 
 type CylinderRig = {
@@ -448,7 +456,8 @@ export function Engine3D({
     const host = hostRef.current;
     if (!host) return;
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+    let pixelRatio = Math.min(2, window.devicePixelRatio);
+    renderer.setPixelRatio(pixelRatio);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
     host.appendChild(renderer.domElement);
@@ -495,9 +504,46 @@ export function Engine3D({
     resize();
 
     let frame = 0;
-    const loop = () => {
+    let lastDraw = 0;
+    let lastFrame = 0;
+    let windowStart = 0;
+    let frames = 0;
+    let slowWindows = 0;
+    let drawnRig: Rig | null = null;
+
+    /** Lowers the resolution a step when the screen stays under 50 frames a second. */
+    const keepUp = (now: number) => {
+      frames++;
+      // A long gap means the tab was hidden or an engine was loading, not slow drawing.
+      if (now - lastFrame > 500) {
+        windowStart = now;
+        frames = 0;
+      }
+      lastFrame = now;
+      if (now - windowStart < 1000) return;
+      const slow = (now - windowStart) / frames > SLOW_FRAME_MS;
+      windowStart = now;
+      frames = 0;
+      slowWindows = slow ? slowWindows + 1 : 0;
+      if (slowWindows < 2 || pixelRatio <= MIN_PIXEL_RATIO) return;
+      slowWindows = 0;
+      pixelRatio = Math.max(MIN_PIXEL_RATIO, pixelRatio * 0.8);
+      renderer.setPixelRatio(pixelRatio);
+      resize();
+    };
+
+    const loop = (now: number) => {
+      frame = requestAnimationFrame(loop);
+      keepUp(now);
+      if (now - lastDraw < MIN_FRAME_MS - 2) return;
       const c = ctx.current;
       if (c) {
+        const moved = c.controls.update();
+        const turning = Math.abs(state.current?.rpm ?? 0) > 1;
+        const moving = moved || turning || c.goal !== null || c.rig !== drawnRig;
+        if (!moving && now - lastDraw < STILL_FRAME_MS) return;
+        lastDraw = now;
+        drawnRig = c.rig;
         const geo = useApp.getState().geometry;
         if (c.rig && geo) updateRig(c.rig, geo, state.current);
         if (c.goal) {
@@ -505,10 +551,8 @@ export function Engine3D({
           c.camera.position.lerp(c.goal, 0.12);
           if (c.camera.position.distanceTo(c.goal) < c.goal.length() * 0.002) c.goal = null;
         }
-        c.controls.update();
         c.renderer.render(c.scene, c.camera);
       }
-      frame = requestAnimationFrame(loop);
     };
     frame = requestAnimationFrame(loop);
 

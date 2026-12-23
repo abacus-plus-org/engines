@@ -107,6 +107,7 @@ class CombustionChamber : public atg_scs::ForceGenerator {
         double m_exhaustFlow;
 
         double m_crankcasePressure;
+        double m_volume = 0;
 
         double *m_pressure;
         double *m_pistonSpeed;

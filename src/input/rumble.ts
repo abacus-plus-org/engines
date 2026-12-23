@@ -18,6 +18,10 @@ const PULSE_S = 0.045;
 /** How quickly "is it burning?" follows ignition cuts, so the rev limiter can be felt. */
 const BURN_S = 0.05;
 
+/** Firings a second that can still be felt one by one, and where they have fully blended. */
+const SEPARATE_BEATS = 14;
+const BLENDED_BEATS = 30;
+
 /** Gas this hot (K) means a cylinder has just fired. */
 const BURNING_K = 1500;
 
@@ -46,6 +50,10 @@ export class EngineRumble {
   private phase = 0;
   private pulse = 0;
   private burning = 0;
+  /** Height of recent pulses. */
+  private peak = 0;
+  /** 1 when beats are slow enough to feel one by one, 0 once they blend. */
+  private beats = 0;
 
   step(state: EngineState, spec: EngineSpec, speed: number, dt: number): Rumble {
     const fired = this.anyHot(state) ? 1 : 0;
@@ -53,6 +61,7 @@ export class EngineRumble {
     const gap = Math.max(BURN_S, 60 / Math.max(300, state.rpm) / Math.max(0.05, speed));
     this.burning = Math.max(fired, this.burning * Math.exp(-dt / gap));
     this.pulse *= Math.exp(-dt / PULSE_S);
+    this.peak *= Math.exp(-dt / 0.4);
 
     if (state.rpm < 30) return this.output(state, spec);
 
@@ -71,6 +80,8 @@ export class EngineRumble {
       if (ahead < turned) this.pulse += each * (1 + Math.floor((turned - ahead) / 720));
     }
     this.phase = (this.phase + turned) % 720;
+    this.peak = Math.max(this.peak, this.pulse);
+    this.beats = 1 - ease(SEPARATE_BEATS, BLENDED_BEATS, perSecond);
     return this.output(state, spec);
   }
 
@@ -84,9 +95,12 @@ export class EngineRumble {
   /** Low revs shake the heavy motor; the light one takes over towards the redline. */
   private output({ rpm }: EngineState, spec: EngineSpec): Rumble {
     const buzz = ease(1500, spec.redlineRpm, rpm);
+    // Kick harder at each slow beat and rest between them, so the motors have time to stop.
+    const thump = this.peak > 0 ? 1.4 * this.peak * ease(0.3, 0.9, this.pulse / this.peak) : 0;
+    const shake = this.pulse + (thump - this.pulse) * this.beats;
     return {
-      low: clamp01(this.pulse * (1 - 0.55 * buzz)),
-      high: clamp01(this.pulse * (0.1 + 0.9 * buzz)),
+      low: clamp01(shake * (1 - 0.55 * buzz)),
+      high: clamp01(shake * (0.1 + 0.9 * buzz)),
     };
   }
 }

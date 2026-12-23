@@ -14,7 +14,7 @@ void GasSystem::setGeometry(double width, double height, double dx, double dy) {
 }
 
 void GasSystem::initialize(double P, double V, double T, const Mix &mix, int degreesOfFreedom) {
-    m_degreesOfFreedom = degreesOfFreedom;
+    assert(degreesOfFreedom == m_degreesOfFreedom);
     m_state.n_mol = P * V / (constants::R * T);
     m_state.V = V;
     m_state.E_k = T * (0.5 * degreesOfFreedom * m_state.n_mol * constants::R);
@@ -216,10 +216,14 @@ double GasSystem::flowRate(
         flowRate /= std::sqrt(constants::R * T_0);
     }
     else {
-        const double s = std::pow(p_ratio, 1 / hcr);
+        // engine-sim-web: s = p_ratio^(1 / 1.4), as a polynomial in the pressure drop.
+        // Unchoked flow keeps t under 0.472; the fit is good to about 1E-8 there.
+        const double t = (p_0 - p_T) / p_0;
+        const double q = (((((((((0.0578818962931018) * t + -0.0730592829235626) * t + 0.0605745757028708) * t + -0.0117176664801061) * t + 0.0164449448310928) * t + 0.0157775357648142) * t + 0.0250394700429424) * t + 0.0437298338905795) * t + 0.102040845590779) * t + 0.714285714212391;
+        const double s = 1 - t * q;
 
         flowRate = (2 * hcr) / (hcr - 1);
-        flowRate *= s * (s - p_ratio);
+        flowRate *= s * (t * (1 - q)); // s * (s - p_ratio)
         flowRate = std::sqrt(std::fmax(flowRate, 0.0) / (constants::R * T_0));
     }
 
@@ -259,23 +263,21 @@ double GasSystem::gainN(double dn, double E_k_per_mol, const Mix &mix) {
 }
 
 void GasSystem::dissipateExcessVelocity() {
-    const double v_x = velocity_x();
-    const double v_y = velocity_y();
-    const double v_squared = v_x * v_x + v_y * v_y;
-    const double c = this->c();
-    const double c_squared = c * c;
+    const double momentum_squared =
+        m_state.momentum[0] * m_state.momentum[0] + m_state.momentum[1] * m_state.momentum[1];
+    const double limit_squared = soundEnergy() * mass();
 
-    if (c_squared >= v_squared || v_squared == 0) {
+    // Slower than sound, which is nearly always the case.
+    if (limit_squared >= momentum_squared || momentum_squared == 0) {
         return;
     }
 
-    const double k_squared = c_squared / v_squared;
-    const double k = std::sqrt(k_squared);
+    const double k = std::sqrt(limit_squared / momentum_squared);
 
     m_state.momentum[0] *= k;
     m_state.momentum[1] *= k;
 
-    m_state.E_k += 0.5 * mass() * (v_squared - c_squared);
+    m_state.E_k += 0.5 * (momentum_squared - limit_squared) / mass();
 
     if (m_state.E_k < 0) m_state.E_k = 0;
 }
@@ -283,46 +285,28 @@ void GasSystem::dissipateExcessVelocity() {
 void GasSystem::updateVelocity(double dt, double beta) {
     if (n() == 0) return;
 
-    const double depth = volume() / (m_width * m_height);
-    
-    double d_momentum_x = 0;
-    double d_momentum_y = 0;
+    const double momentum_x = m_state.momentum[0];
+    const double momentum_y = m_state.momentum[1];
 
-    const double p0 = dynamicPressure(m_dx, m_dy);
-    const double p1 = dynamicPressure(-m_dx, -m_dy);
-    const double p2 = dynamicPressure(m_dy, m_dx);
-    const double p3 = dynamicPressure(-m_dy, -m_dx);
+    // Of each pair of opposite walls, only the one the gas moves towards feels it.
+    const double along = m_dx * momentum_x + m_dy * momentum_y;
+    const double across = m_dy * momentum_x + m_dx * momentum_y;
+    if (along == 0 && across == 0) return;
 
-    const double p_sa_0 = p0 * (m_height * depth);
-    const double p_sa_1 = p1 * (m_height * depth);
-    const double p_sa_2 = p2 * (m_width * depth);
-    const double p_sa_3 = p3 * (m_width * depth);
+    const double depth_dt = volume() / (m_width * m_height) * dt * beta;
+    const double along_f = std::copysign(dynamicPressure(std::abs(along)), along)
+        * (m_height * depth_dt);
+    const double across_f = std::copysign(dynamicPressure(std::abs(across)), across)
+        * (m_width * depth_dt);
 
-    d_momentum_x += p_sa_0 * m_dx;
-    d_momentum_y += p_sa_0 * m_dy;
+    const double next_x = momentum_x - (along_f * m_dx + across_f * m_dy);
+    const double next_y = momentum_y - (along_f * m_dy + across_f * m_dx);
+    m_state.momentum[0] = next_x;
+    m_state.momentum[1] = next_y;
 
-    d_momentum_x -= p_sa_1 * m_dx;
-    d_momentum_y -= p_sa_1 * m_dy;
-
-    d_momentum_x += p_sa_2 * m_dy;
-    d_momentum_y += p_sa_2 * m_dx;
-
-    d_momentum_x -= p_sa_3 * m_dy;
-    d_momentum_y -= p_sa_3 * m_dx;
-
-    const double m = mass();
-    const double inv_m = 1 / m;
-    const double v0_x = m_state.momentum[0] * inv_m;
-    const double v0_y = m_state.momentum[1] * inv_m;
-
-    m_state.momentum[0] -= d_momentum_x * dt * beta;
-    m_state.momentum[1] -= d_momentum_y * dt * beta;
-
-    const double v1_x = m_state.momentum[0] * inv_m;
-    const double v1_y = m_state.momentum[1] * inv_m;
-
-    m_state.E_k -= 0.5 * m * (v1_x * v1_x - v0_x * v0_x);
-    m_state.E_k -= 0.5 * m * (v1_y * v1_y - v0_y * v0_y);
+    m_state.E_k -= 0.5 / mass()
+        * ((next_x * next_x - momentum_x * momentum_x)
+            + (next_y * next_y - momentum_y * momentum_y));
 
     if (m_state.E_k < 0) m_state.E_k = 0;
 }
@@ -350,6 +334,9 @@ void GasSystem::dissipateVelocity(double dt, double timeConstant) {
 }
 
 double GasSystem::flow(const FlowParameters &params) {
+    // engine-sim-web: a closed valve moves nothing, so there is nothing to work out.
+    if (params.k_flow == 0) return 0;
+
     GasSystem *source = nullptr, *sink = nullptr;
     double sourcePressure = 0, sinkPressure = 0;
     double dx, dy;
@@ -396,117 +383,72 @@ double GasSystem::flow(const FlowParameters &params) {
         source->m_chokedFlowLimit,
         source->m_chokedFlowFactorCached);
 
-    const double maxFlow = source->pressureEquilibriumMaxFlow(sink);
     flow = clamp(flow, 0.0, 0.9 * source->n());
+
+    if (flow == 0) return 0;
 
     const double fraction = flow / source->n();
     const double fractionVolume = fraction * source->volume();
     const double fractionMass = fraction * source->mass();
-    const double remainingMass = (1 - fraction) * source->mass();
 
-    if (flow != 0) {
-        // - Stage 1
-        // Fraction flows from source to sink.
+    // Twice the energy of motion for a given momentum and 1 / mass.
+    const auto squared = [](const GasSystem *g) {
+        const double *p = g->m_state.momentum;
+        return p[0] * p[0] + p[1] * p[1];
+    };
 
-        const double E_k_bulk_src0 = source->bulkKineticEnergy();
-        const double E_k_bulk_sink0 = sink->bulkKineticEnergy();
+    // - Stage 1
+    // Fraction flows from source to sink.
+    const double sinkMass0 = sink->mass();
+    const double invSourceMass0 = 1 / source->mass();
+    const double motion0 =
+        squared(source) * invSourceMass0
+        + ((sinkMass0 != 0) ? squared(sink) / sinkMass0 : 0);
 
-        const double s0 = source->totalEnergy() + sink->totalEnergy();
+    const double E_k_per_mol = source->kineticEnergyPerMol();
+    sink->gainN(flow, E_k_per_mol, source->mix());
+    source->loseN(flow, E_k_per_mol);
 
-        const double E_k_per_mol = source->kineticEnergyPerMol();
-        sink->gainN(flow, E_k_per_mol, source->mix());
-        source->loseN(flow, E_k_per_mol);
+    const double dp_x = source->m_state.momentum[0] * fraction;
+    const double dp_y = source->m_state.momentum[1] * fraction;
+    source->m_state.momentum[0] -= dp_x;
+    source->m_state.momentum[1] -= dp_y;
+    sink->m_state.momentum[0] += dp_x;
+    sink->m_state.momentum[1] += dp_y;
 
-        const double s1 = source->totalEnergy() + sink->totalEnergy();
-
-        const double dp_x = source->m_state.momentum[0] * fraction;
-        const double dp_y = source->m_state.momentum[1] * fraction;
-        source->m_state.momentum[0] -= dp_x;
-        source->m_state.momentum[1] -= dp_y;
-
-        sink->m_state.momentum[0] += dp_x;
-        sink->m_state.momentum[1] += dp_y;
-
-        const double E_k_bulk_src1 = source->bulkKineticEnergy();
-        const double E_k_bulk_sink1 = sink->bulkKineticEnergy();
-
-        sink->m_state.E_k -= ((E_k_bulk_src1 + E_k_bulk_sink1) - (E_k_bulk_src0 + E_k_bulk_sink0));
-    }
-    
+    // At most 90% of the source flows at once, so neither side is empty here.
     const double sourceMass = source->mass();
-    const double invSourceMass = 1 / sourceMass;
     const double sinkMass = sink->mass();
+    const double invSourceMass = 1 / sourceMass;
     const double invSinkMass = 1 / sinkMass;
 
-    const double c_source = source->c();
-    const double c_sink = sink->c();
+    const double sourceSquared = squared(source);
+    const double sinkSquared = squared(sink);
+    sink->m_state.E_k -=
+        0.5 * (sourceSquared * invSourceMass + sinkSquared * invSinkMass - motion0);
 
-    const double sourceInitialMomentum_x = source->m_state.momentum[0];
-    const double sourceInitialMomentum_y = source->m_state.momentum[1];
+    // - Stage 2
+    // The flow pushes on both sides, up to the speed of sound.
+    const auto flowSpeed = [&](double crossSection, const GasSystem *g, double invMass) {
+        const double v = fractionVolume / (crossSection * params.dt);
+        const double c_squared = std::fmax(g->soundEnergy(), 0.0) * invMass;
+        return (v * v > c_squared) ? std::sqrt(c_squared) : v;
+    };
+    const double sinkPush = (sinkCrossSection != 0)
+        ? flowSpeed(sinkCrossSection, sink, invSinkMass) * fractionMass
+        : 0;
+    const double sourcePush = (sourceCrossSection != 0)
+        ? flowSpeed(sourceCrossSection, source, invSourceMass) * fractionMass
+        : 0;
 
-    const double sinkInitialMomentum_x = sink->m_state.momentum[0];
-    const double sinkInitialMomentum_y = sink->m_state.momentum[1];
+    sink->m_state.momentum[0] += sinkPush * dx;
+    sink->m_state.momentum[1] += sinkPush * dy;
+    source->m_state.momentum[0] += sourcePush * dx;
+    source->m_state.momentum[1] += sourcePush * dy;
 
-    // Momentum in fraction
-
-    if (sinkCrossSection != 0) {
-        const double sinkFractionVelocity =
-            clamp((fractionVolume / sinkCrossSection) / params.dt, 0.0, c_sink);
-        const double sinkFractionVelocity_squared = sinkFractionVelocity * sinkFractionVelocity;
-        const double sinkFractionVelocity_x = sinkFractionVelocity * dx;
-        const double sinkFractionVelocity_y = sinkFractionVelocity * dy;
-        const double sinkFractionMomentum_x = sinkFractionVelocity_x * fractionMass;
-        const double sinkFractionMomentum_y = sinkFractionVelocity_y * fractionMass;
-
-        sink->m_state.momentum[0] += sinkFractionMomentum_x;
-        sink->m_state.momentum[1] += sinkFractionMomentum_y;
-    }
-
-    if (sourceCrossSection != 0 && sourceMass != 0) {
-        const double sourceFractionVelocity =
-            clamp((fractionVolume / sourceCrossSection) / params.dt, 0.0, c_source);
-        const double sourceFractionVelocity_squared = sourceFractionVelocity * sourceFractionVelocity;
-        const double sourceFractionVelocity_x = sourceFractionVelocity * dx;
-        const double sourceFractionVelocity_y = sourceFractionVelocity * dy;
-        const double sourceFractionMomentum_x = sourceFractionVelocity_x * fractionMass;
-        const double sourceFractionMomentum_y = sourceFractionVelocity_y * fractionMass;
-
-        source->m_state.momentum[0] += sourceFractionMomentum_x;
-        source->m_state.momentum[1] += sourceFractionMomentum_y;
-    }
-
-    if (sourceMass != 0) {
-        // Energy conservation
-        const double sourceVelocity0_x = sourceInitialMomentum_x * invSourceMass;
-        const double sourceVelocity0_y = sourceInitialMomentum_y * invSourceMass;
-
-        const double sourceVelocity1_x = source->m_state.momentum[0] * invSourceMass;
-        const double sourceVelocity1_y = source->m_state.momentum[1] * invSourceMass;
-
-        source->m_state.E_k -=
-            0.5 * sourceMass
-            * (sourceVelocity1_x * sourceVelocity1_x - sourceVelocity0_x * sourceVelocity0_x);
-
-        source->m_state.E_k -=
-            0.5 * sourceMass
-            * (sourceVelocity1_y * sourceVelocity1_y - sourceVelocity0_y * sourceVelocity0_y);
-    }
-
-    if (sinkMass > 0) {
-        const double sinkVelocity0_x = sinkInitialMomentum_x * invSinkMass;
-        const double sinkVelocity0_y = sinkInitialMomentum_y * invSinkMass;
-
-        const double sinkVelocity1_x = sink->m_state.momentum[0] * invSinkMass;
-        const double sinkVelocity1_y = sink->m_state.momentum[1] * invSinkMass;
-
-        sink->m_state.E_k -=
-            0.5 * sinkMass
-            * (sinkVelocity1_x * sinkVelocity1_x - sinkVelocity0_x * sinkVelocity0_x);
-
-        sink->m_state.E_k -=
-            0.5 * sinkMass
-            * (sinkVelocity1_y * sinkVelocity1_y - sinkVelocity0_y * sinkVelocity0_y);
-    }
+    // Energy conservation
+    source->m_state.E_k -= 0.5 * invSourceMass * (squared(source) - sourceSquared);
+    sink->m_state.E_k -= 0.5 * invSinkMass * (squared(sink) - sinkSquared);
 
     if (sink->m_state.E_k < 0) {
         sink->m_state.E_k = 0;
@@ -520,6 +462,8 @@ double GasSystem::flow(const FlowParameters &params) {
 }
 
 double GasSystem::flow(double k_flow, double dt, double P_env, double T_env, const Mix &mix) {
+    if (k_flow == 0) return 0;
+
     const double maxFlow = pressureEquilibriumMaxFlow(P_env, T_env);
     double flow = dt * flowRate(
         k_flow,
