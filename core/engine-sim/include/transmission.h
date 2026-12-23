@@ -29,6 +29,10 @@ class Transmission {
         inline void setClutchPressure(double pressure) { m_clutchPressure = pressure; }
         inline double getClutchPressure() const { return m_clutchPressure; }
 
+    public:
+        // engine-sim-web: torque the clutch puts on the crankshaft.
+        double getClutchTorque() const { return m_clutchConstraint.F_t[0][0]; }
+
     protected:
         atg_scs::ClutchConstraint m_clutchConstraint;
         atg_scs::RigidBody *m_rotatingMass;

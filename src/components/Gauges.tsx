@@ -203,10 +203,13 @@ type Summary = {
 };
 
 function summarize(s: EngineState, metric: boolean): Summary {
+  const onDyno = s.dynoEnabled || s.dynoHold;
+  const nm = onDyno ? s.dynoTorque : s.outputTorque;
+  const watts = onDyno ? s.dynoPower : s.outputPower;
   return {
     speed: fmt(speed(s.vehicleSpeed, metric), 0),
-    torque: fmt(Math.max(0, torque(s.dynoTorque, metric)), 0),
-    power: fmt(Math.max(0, power(s.dynoPower, metric)), 0),
+    torque: fmt(Math.max(0, torque(nm, metric)), 0),
+    power: fmt(Math.max(0, power(watts, metric)), 0),
     vacuum: vacuum(s.manifoldPressure, metric),
     afr: s.intakeAfr > 0 ? fmt(s.intakeAfr, 1) : "–",
     load: s.load,
@@ -270,6 +273,8 @@ const EMPTY_STATE: EngineState = {
   intakeFlow: 0,
   dynoTorque: 0,
   dynoPower: 0,
+  outputTorque: 0,
+  outputPower: 0,
   dynoEnabled: false,
   dynoHold: false,
   dynoSpeedRpm: 0,

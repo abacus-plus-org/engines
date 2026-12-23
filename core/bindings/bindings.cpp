@@ -748,6 +748,8 @@ namespace {
         o.set("intakeFlow", e->getIntakeFlowRate());
         o.set("dynoTorque", sim->getFilteredDynoTorque());
         o.set("dynoPower", sim->getDynoPower());
+        o.set("outputTorque", sim->getOutputTorque());
+        o.set("outputPower", sim->getOutputPower());
         o.set("dynoEnabled", sim->m_dyno.m_enabled);
         o.set("dynoHold", sim->m_dyno.m_hold);
         o.set("dynoSpeedRpm", units::toRpm(g.dynoSpeed));

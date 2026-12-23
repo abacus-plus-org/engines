@@ -78,6 +78,10 @@ public:
     virtual double getDynoPower() const;
     virtual double getAverageOutputSignal() const;
 
+    // engine-sim-web: what the engine delivers while driving, without the dyno.
+    double getOutputTorque() const { return m_outputTorque; }
+    double getOutputPower() const;
+
     double filteredEngineSpeed() const { return m_filteredEngineSpeed; }
 
     Dynamometer m_dyno;
@@ -92,6 +96,8 @@ protected:
 
 private:
     void updateFilteredEngineSpeed(double dt);
+    void updateOutputTorque(double dt);
+    double getRotatingInertia() const;
 
 private:
     atg_scs::RigidBody m_vehicleMass;
@@ -118,6 +124,12 @@ private:
     int m_lastDynoTorqueSample;
 
     double m_filteredEngineSpeed;
+
+    double m_outputTorque = 0;
+    double m_lastCycleAngle = 0;
+    double m_cycleTime = 0;
+    double m_cycleStartSpeed = 0;
+    double m_cycleClutchImpulse = 0;
 
     int m_steps;
 };

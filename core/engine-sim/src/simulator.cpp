@@ -162,6 +162,8 @@ bool Simulator::simulateStep() {
         m_lastDynoTorqueSample = index;
     }
 
+    updateOutputTorque(timestep);
+
     simulateStep_();
 
     writeToSynthesizer();
@@ -235,4 +237,60 @@ void Simulator::simulateStep_() {
 void Simulator::updateFilteredEngineSpeed(double dt) {
     const double alpha = dt / (100 + dt);
     m_filteredEngineSpeed = alpha * m_filteredEngineSpeed + (1 - alpha) * m_engine->getRpm();
+}
+
+// engine-sim-web: over each full cycle, the engine's torque is what went out through the
+// clutch plus what sped up its own rotating parts.
+void Simulator::updateOutputTorque(double dt) {
+    Crankshaft *shaft = m_engine->getOutputCrankshaft();
+    const double v = shaft->m_body.v_theta;
+    const double speed = std::abs(v);
+    const double angle = shaft->getCycleAngle();
+
+    m_cycleTime += dt;
+    m_cycleClutchImpulse -= m_transmission->getClutchTorque() * ((v > 0) ? dt : -dt);
+
+    const bool newCycle = std::abs(angle - m_lastCycleAngle) > 2 * constants::pi;
+    m_lastCycleAngle = angle;
+
+    // Too slow to be running, or something else is turning the engine.
+    const bool stopped = m_cycleTime > 0.6;
+    const bool driven = m_starterMotor.m_enabled || m_dyno.m_enabled || m_dyno.m_hold;
+    if (!newCycle && !stopped) return;
+
+    if (stopped || driven) {
+        m_outputTorque = 0;
+    }
+    else {
+        const double torque =
+            (getRotatingInertia() * (speed - m_cycleStartSpeed) + m_cycleClutchImpulse)
+            / m_cycleTime;
+        const double s = m_cycleTime / (m_cycleTime + 0.12);
+        m_outputTorque += s * (torque - m_outputTorque);
+    }
+
+    m_cycleTime = 0;
+    m_cycleStartSpeed = speed;
+    m_cycleClutchImpulse = 0;
+}
+
+double Simulator::getRotatingInertia() const {
+    double inertia = 0;
+    for (int i = 0; i < m_engine->getCrankshaftCount(); ++i) {
+        inertia += m_engine->getCrankshaft(i)->m_body.I;
+    }
+
+    // Averaged over a turn, half of each piston and most of each rod moves with the crank.
+    const double r = m_engine->getOutputCrankshaft()->getThrow();
+    for (int i = 0; i < m_engine->getCylinderCount(); ++i) {
+        inertia += r * r
+            * (0.5 * m_engine->getPiston(i)->m_body.m
+                + 0.83 * m_engine->getConnectingRod(i)->m_body.m);
+    }
+
+    return inertia;
+}
+
+double Simulator::getOutputPower() const {
+    return (m_engine != nullptr) ? m_outputTorque * std::abs(m_engine->getSpeed()) : 0;
 }

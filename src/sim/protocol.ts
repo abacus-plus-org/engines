@@ -68,6 +68,9 @@ export type RawEngineState = {
   intakeFlow: number;
   dynoTorque: number;
   dynoPower: number;
+  /** What the engine delivers while driving; zero while the dyno runs. */
+  outputTorque: number;
+  outputPower: number;
   dynoEnabled: boolean;
   dynoHold: boolean;
   dynoSpeedRpm: number;
