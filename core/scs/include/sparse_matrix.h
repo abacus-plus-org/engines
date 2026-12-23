@@ -264,6 +264,10 @@ namespace atg_scs {
                 }
             }
 
+            scs_force_inline uint8_t getBlock(int row, int entry) const {
+                return m_blockData[row * T_Entries + entry];
+            }
+
             scs_force_inline int getWidth() const { return m_width; }
             scs_force_inline int getHeight() const { return m_height; }
 

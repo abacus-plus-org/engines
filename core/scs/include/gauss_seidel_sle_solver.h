@@ -3,6 +3,8 @@
 
 #include "sle_solver.h"
 
+#include <vector>
+
 namespace atg_scs {
     class GaussSeidelSleSolver : public SleSolver {
         public:
@@ -38,6 +40,15 @@ namespace atg_scs {
                     Matrix &limits,
                     Matrix *result,
                     Matrix *previous);
+
+            struct Row {
+                double J[6], WJ[6];
+                double invDiagonal, right, min, max, lambda;
+                int body[2];
+            };
+
+            std::vector<Row> m_rows;
+            std::vector<double> m_motion;
 
             Matrix m_M;
             SparseMatrix<3> m_reg;

@@ -224,7 +224,8 @@ void CombustionChamber::ignite() {
 }
 
 void CombustionChamber::update(double dt) {
-    m_system.setVolume(getVolume());
+    m_volume = getVolume();
+    m_system.setVolume(m_volume);
 
     updateCycleStates();
 
@@ -237,7 +238,7 @@ void CombustionChamber::flow(double dt) {
         m_peakTemperature = m_system.temperature();
     }
 
-    const double volume = getVolume();
+    const double volume = m_volume; // the piston holds still between fluid steps
     const double cylinderHeight = volume / m_cylinderCrossSectionSurfaceArea;
     const double cylinderSurfaceArea =
         cylinderHeight * constants::pi * m_head->getCylinderBank()->getBore()

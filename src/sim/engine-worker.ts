@@ -22,7 +22,13 @@ const CHUNK = 512;
 /** Audio kept queued ahead of playback (~70 ms). */
 const TARGET_BUFFER = 3072;
 const TELEMETRY_INTERVAL_MS = 1000 / 60;
-const QUALITY_STEPS: Record<Exclude<Quality, "auto">, number> = { high: 8, medium: 6, low: 4 };
+/** Below this many gas-flow steps a second, idle speed starts to wander. */
+const MIN_FLOW_RATE = 40_000;
+const NORMAL_FLOW_RATE = 60_000;
+const MAX_STEPS = 8;
+/** How long the engine must sit still before the simulation rests, so the sound can fade. */
+const REST_AFTER_MS = 1500;
+const RESTING_TELEMETRY_MS = 200;
 
 let wasmModule: Promise<WebAssembly.Module> | null = null;
 let sim: EngineSimModule | null = null;
@@ -36,11 +42,17 @@ let underruns = 0;
 let epoch = 0;
 
 let quality: Quality = "auto";
-let fluidSteps = 8;
+let fluidSteps = MAX_STEPS;
+/** Small engines already simulate at a high rate, so they need fewer gas-flow steps. */
+let minSteps = 4;
+let normalSteps = MAX_STEPS;
 let loadWindowCompute = 0;
 let loadWindowAudio = 0;
 let cpuLoad = 0;
 let lastTelemetry = 0;
+/** When the engine last did anything; see isResting. */
+let lastActive = 0;
+let pumpQueued = false;
 
 const controls: Controls = {
   throttle: 0,
@@ -89,6 +101,12 @@ function applyControls(target: EngineSimModule) {
   target.setSimulationSpeed(controls.simulationSpeed);
   const d = controls.dyno;
   target.setDyno(d.enabled, d.hold, d.autoSweep, d.rpm);
+  lastActive = performance.now();
+}
+
+function stepsFor(level: Quality): number {
+  if (level === "high") return MAX_STEPS;
+  return level === "low" ? minSteps : normalSteps;
 }
 
 function flushWorklet() {
@@ -111,8 +129,12 @@ async function load(message: Extract<ToWorker, { type: "load" }>) {
   });
   if (message.audio) next.setAudioParameters(message.audio);
 
-  fluidSteps =
-    quality === "auto" ? (message.spec.fluidSimulationSteps ?? 8) : QUALITY_STEPS[quality];
+  const perSecond = message.spec.simulationFrequency ?? 10_000;
+  minSteps = Math.min(4, Math.max(2, Math.ceil(MIN_FLOW_RATE / perSecond)));
+  normalSteps =
+    message.spec.fluidSimulationSteps ??
+    Math.min(MAX_STEPS, Math.max(minSteps, Math.ceil(NORMAL_FLOW_RATE / perSecond)));
+  fluidSteps = stepsFor(quality);
   next.setFluidSimulationSteps(fluidSteps);
 
   // A freshly loaded engine is stopped; keep gear/ignition consistent with it.
@@ -133,8 +155,8 @@ async function load(message: Extract<ToWorker, { type: "load" }>) {
 
 function adaptQuality() {
   if (!sim || quality !== "auto") return;
-  if (cpuLoad > 0.85 && fluidSteps > 4) fluidSteps -= 2;
-  else if (cpuLoad < 0.45 && fluidSteps < 8) fluidSteps += 2;
+  if (cpuLoad > 0.6 && fluidSteps > minSteps) fluidSteps--;
+  else if (cpuLoad < 0.35 && fluidSteps < normalSteps) fluidSteps++;
   else return;
   sim.setFluidSimulationSteps(fluidSteps);
 }
@@ -161,11 +183,27 @@ function produceChunk(target: EngineSimModule) {
   }
 }
 
+/** Stopped, with nothing turning it: the simulation can rest instead of heating the machine. */
+const isResting = () => performance.now() - lastActive > REST_AFTER_MS;
+
+function produceSilence() {
+  const message: ToWorklet = { type: "chunk", samples: new Float32Array(CHUNK) };
+  workletPort?.postMessage(message, [message.samples.buffer]);
+  produced += CHUNK;
+  cpuLoad = 0;
+  loadWindowCompute = 0;
+  loadWindowAudio = 0;
+}
+
 function sendTelemetry(target: EngineSimModule) {
   const now = performance.now();
-  if (now - lastTelemetry < TELEMETRY_INTERVAL_MS) return;
+  const interval = isResting() ? RESTING_TELEMETRY_MS : TELEMETRY_INTERVAL_MS;
+  if (now - lastTelemetry < interval) return;
   lastTelemetry = now;
   const raw = target.getState();
+  const turning = Math.abs(raw.rpm) > 1 || Math.abs(raw.vehicleSpeed) > 0.05;
+  const { dyno } = controls;
+  if (turning || controls.starter || dyno.enabled || dyno.hold) lastActive = now;
   post(
     { type: "state", state: { ...raw, load: cpuLoad, bufferedSamples: workletQueued, underruns } },
     [raw.cylinders.buffer],
@@ -178,11 +216,27 @@ function pump() {
 
   const start = performance.now();
   while (produced - consumed < TARGET_BUFFER) {
-    produceChunk(target);
+    if (isResting()) produceSilence();
+    else produceChunk(target);
     // Never block the worker for long; the next worklet report resumes us.
     if (performance.now() - start > 25) break;
   }
   sendTelemetry(target);
+}
+
+/**
+ * Runs one pump after the messages already waiting. When the simulation can't keep up,
+ * pumping on every report would let them pile up, with key and button presses stuck behind.
+ */
+const pumpChannel = new MessageChannel();
+pumpChannel.port1.onmessage = () => {
+  pumpQueued = false;
+  pump();
+};
+function queuePump() {
+  if (pumpQueued) return;
+  pumpQueued = true;
+  pumpChannel.port2.postMessage(null);
 }
 
 function onWorkletMessage(event: MessageEvent<FromWorklet>) {
@@ -191,7 +245,7 @@ function onWorkletMessage(event: MessageEvent<FromWorklet>) {
     consumed = message.consumed;
     workletQueued = message.queued;
     underruns = message.underruns;
-    pump();
+    queuePump();
   }
 }
 
@@ -226,7 +280,7 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
       break;
     case "quality":
       quality = message.quality;
-      if (quality !== "auto") fluidSteps = QUALITY_STEPS[quality];
+      fluidSteps = stepsFor(quality);
       sim?.setFluidSimulationSteps(fluidSteps);
       break;
     case "pause":

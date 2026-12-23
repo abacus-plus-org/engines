@@ -95,7 +95,9 @@ class GasSystem {
         inline double totalEnergy() const;
         inline double bulkKineticEnergy() const;
         inline double c() const;
+        inline double soundEnergy() const;
         inline double dynamicPressure(double dx, double dy) const;
+        inline double dynamicPressure(double momentum) const;
         inline double mass() const;
         inline double pressure() const;
         inline double temperature() const;
@@ -112,7 +114,8 @@ class GasSystem {
     protected:
         State m_state;
 
-        int m_degreesOfFreedom = 5;
+        // engine-sim-web: always 5 (air), so the compiler can fold it into constants.
+        static constexpr int m_degreesOfFreedom = 5;
 
         double m_chokedFlowLimit = 0;
         double m_chokedFlowFactorCached = 0;
@@ -164,15 +167,14 @@ inline double GasSystem::kineticEnergy(double n) const {
     return (kineticEnergy() / this->n()) * n;
 }
 
+// engine-sim-web: c^2 * mass. The pressure and density terms cancel down to this.
+inline double GasSystem::soundEnergy() const {
+    return heatCapacityRatio() / (0.5 * m_degreesOfFreedom) * kineticEnergy();
+}
+
 inline double GasSystem::c() const {
     if (n() == 0 || kineticEnergy() == 0) return 0;
-
-    const double hcr = heatCapacityRatio();
-    const double staticPressure = pressure();
-    const double density = approximateDensity();
-    const double c = std::sqrt(staticPressure * hcr / density);
-
-    return c;
+    return std::sqrt(soundEnergy() / mass());
 }
 
 inline double GasSystem::totalEnergy() const {
@@ -197,42 +199,18 @@ inline double GasSystem::bulkKineticEnergy() const {
 }
 
 inline double GasSystem::dynamicPressure(double dx, double dy) const {
-    if (n() == 0 || kineticEnergy() == 0) return 0;
+    return dynamicPressure(dx * m_state.momentum[0] + dy * m_state.momentum[1]);
+}
 
-    const double inverseMass = 1 / this->mass();
-    const double v = inverseMass * (dx * m_state.momentum[0] + dy * m_state.momentum[1]);
+// Pressure from motion, given the momentum towards the surface.
+inline double GasSystem::dynamicPressure(double momentum) const {
+    if (momentum <= 0 || n() == 0 || kineticEnergy() == 0) return 0;
 
-    if (v <= 0) {
-        return 0;
-    }
+    const double machNumber_squared = momentum * momentum / (mass() * soundEnergy());
 
-    const double hcr = heatCapacityRatio();
-    const double staticPressure = pressure();
-    const double density = approximateDensity();
-    const double c_squared = staticPressure * hcr / density;
-    const double machNumber_squared = v * v / c_squared;
-
-    // Below is equivalent to:
-    // staticPressure * pow(1 + ((hcr - 1) / 2) * machNumber * machNumber, hcr / (hcr - 1)) - 1)
-
-    const double x = 1 + ((hcr - 1) / 2) * machNumber_squared;
-    double x_d;
-    switch (m_degreesOfFreedom) {
-    case 3:
-        x_d = x * x * x * x * x;
-        break;
-    case 5:
-    {
-        const double x_2 = x * x;
-        const double x_3 = x_2 * x;
-        x_d = x_3 * x_3 * x;
-        break;
-    }
-    default:
-        x_d = x;
-    }
-
-    return staticPressure * (std::sqrt(x_d) - 1);
+    // staticPressure * (pow(1 + ((hcr - 1) / 2) * mach^2, hcr / (hcr - 1)) - 1)
+    const double x = 1 + ((heatCapacityRatio() - 1) / 2) * machNumber_squared;
+    return pressure() * (x * x * x * std::sqrt(x) - 1);
 }
 
 inline double GasSystem::mass() const {
